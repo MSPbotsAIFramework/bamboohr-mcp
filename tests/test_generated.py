@@ -15,6 +15,17 @@ from bamboohr_mcp.tools import generated as G
 from bamboohr_mcp.tools.generated_ops import OPS
 from bamboohr_mcp.api_client import BambooHRClient
 
+@pytest.fixture(autouse=True)
+def _no_sleep(monkeypatch):
+    """Vendor clients may back off and retry on 429/5xx; keep the offline tests instant."""
+    import asyncio
+
+    async def _fast(*a, **k):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", _fast)
+
+
 FACTORY = (lambda: BambooHRClient('k', 'acme'))
 EXPECT = (lambda p: '/api/gateway.php/acme' + p[4:])
 BY = {o["name"]: o for o in OPS}
@@ -95,6 +106,8 @@ async def test_tool(name):
         b = _body(op)
         if op["body"]["kind"] == "json":
             assert json.loads(req.content) == b
+        elif op["body"]["kind"] == "multipart":
+            assert b"multipart/form-data" in req.headers["content-type"].encode() and b'name="k"' in req.content
         elif op["body"]["kind"] == "form":
             assert dict(httpx.QueryParams(req.content.decode())) == {"k": "v"} or b
         else:
@@ -163,10 +176,13 @@ def test_slim_caps():
 
 @pytest.mark.asyncio
 async def test_path_param_injection_rejected():
-    op = next(o for o in OPS if any(p["loc"] == "path" for p in o["params"]) and o["cls"] == "read")
+    cand = [(o, p) for o in OPS if o["cls"] == "read" for p in o["params"]
+            if p["loc"] == "path" and p["type"] == "string" and not p.get("enum")]
+    if not cand:
+        pytest.skip("no string path parameters")
+    op, pp = cand[0]
     app = _app()
     a = _args(op)
-    pp = next(p for p in op["params"] if p["loc"] == "path" and p["type"] == "string" and not p.get("enum"))
     a[pp["py"]] = "../x"
     with respx.mock(assert_all_called=False) as mock:
         route = mock.route().mock(return_value=httpx.Response(200, json={}))

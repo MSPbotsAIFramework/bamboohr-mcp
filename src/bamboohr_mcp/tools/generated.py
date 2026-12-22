@@ -93,7 +93,7 @@ def _build_fn(op, client_factory, check_grant):
             sig.append(inspect.Parameter(p["py"], inspect.Parameter.KEYWORD_ONLY, default=None, annotation=ann | None))
     b = op["body"]
     if b:
-        bt = {"json": dict[str, Any] | list[Any], "form": dict[str, Any], "text": str}[b["kind"]]
+        bt = {"json": dict[str, Any] | list[Any], "form": dict[str, Any], "multipart": dict[str, Any], "text": str}[b["kind"]]
         ann = Annotated[bt, Field(description=b["desc"] or "Request body")]
         if b["req"]:
             sig.append(inspect.Parameter("body", inspect.Parameter.KEYWORD_ONLY, annotation=ann))
@@ -136,6 +136,8 @@ def _build_fn(op, client_factory, check_grant):
                 kwargs["json_body"] = body
             elif b["kind"] == "form":
                 kwargs["form_body"] = body
+            elif b["kind"] == "multipart":
+                kwargs["multipart_body"] = body
             else:
                 kwargs.update(content=body, content_type=b["ct"])
         try:

@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import httpx
@@ -81,6 +82,7 @@ class BambooHRClient:
         form_body: dict | None = None,
         content: str | None = None,
         content_type: str | None = None,
+        multipart_body: dict | None = None,
     ) -> Any:
         """Generic call for spec-generated tools. `path` is the OpenAPI path (/api/v1/..., /api/v1_1/...,
         /api/v2/...); it maps to {api_root}/{domain}/<version>/... on the gateway."""
@@ -93,6 +95,8 @@ class BambooHRClient:
             kwargs["json"] = json_body
         elif form_body is not None:
             kwargs["data"] = form_body
+        elif multipart_body is not None:
+            kwargs["files"] = {k: (None, json.dumps(v) if isinstance(v, (dict, list)) else str(v)) for k, v in multipart_body.items()}
         elif content is not None:
             headers["Content-Type"] = content_type or "text/plain"
             kwargs["content"] = content.encode()
