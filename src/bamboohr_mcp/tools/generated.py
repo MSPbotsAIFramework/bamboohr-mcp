@@ -176,6 +176,8 @@ def _build_fn(op, client_factory, check_grant, guard=None):
         if b and body is not None:
             if b["kind"] == "json":
                 kwargs["json_body"] = body
+                if b.get("ct") and b["ct"] != "application/json" and not b["ct"].startswith("text/json"):
+                    kwargs["headers"] = {**kwargs.get("headers", {}), "Content-Type": b["ct"]}  # e.g. application/json-patch+json
             elif b["kind"] == "form":
                 kwargs["form_body"] = body
             elif b["kind"] == "multipart":

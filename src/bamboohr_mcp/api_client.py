@@ -83,12 +83,14 @@ class BambooHRClient:
         content: str | None = None,
         content_type: str | None = None,
         multipart_body: dict | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Any:
         """Generic call for spec-generated tools. `path` is the OpenAPI path (/api/v1/..., /api/v1_1/...,
         /api/v2/...); it maps to {api_root}/{domain}/<version>/... on the gateway."""
         if not path.startswith("/api/"):
             raise ValueError("path must start with /api/")
-        headers = self._headers()
+        extra_headers = headers or {}
+        headers = {**extra_headers, **self._headers()}
         kwargs: dict[str, Any] = {}
         if json_body is not None:
             headers["Content-Type"] = "application/json"
