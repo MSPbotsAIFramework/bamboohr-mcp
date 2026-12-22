@@ -1411,6 +1411,21 @@ OPS = [{'name': 'bamboohr_get_data_from_dataset_v2',
   'params': [],
   'body': None,
   'oid': 'get-hiring-leads'},
+ {'name': 'bamboohr_create_candidate',
+  'method': 'POST',
+  'path': '/api/v1/applicant_tracking/application',
+  'cls': 'write',
+  'summary': 'Create Candidate. Create a new candidate application for a job opening. The authenticated caller must have access to ATS '
+             "settings. On success, returns the new candidate ID. Only fields required by the target job opening's standard questions need "
+             'to be provided beyond firstName, lastName, and jobId. OAuth Scopes: hiring:applications.write',
+  'params': [],
+  'body': {'kind': 'multipart',
+           'req': True,
+           'desc': 'Form fields object: address, city, collegeName, country, coverLetter, dateAvailable, desiredSalary, email, firstName, '
+                   'highestEducation, jobId, lastName, linkedinUrl, phoneNumber, references, referredBy, resume, source, state, '
+                   'websiteUrl, zip',
+           'ct': 'multipart/form-data'},
+  'oid': 'create-candidate'},
  {'name': 'bamboohr_create_job_opening',
   'method': 'POST',
   'path': '/api/v1/applicant_tracking/job_opening',
