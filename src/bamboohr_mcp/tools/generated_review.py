@@ -52,7 +52,7 @@ def _clean_summary(op):
 
 def apply(ops):
     for op in ops:
-        if op["cls"] != "read":
+        if op["cls"] in ("write", "high_risk"):
             continue
         for p in op["params"]:
             if p["type"] == "object" and p["py"] == "page":
@@ -102,6 +102,11 @@ async def guard(op, kw, client):
         for k in page:
             if str(k) not in ("limit", "after", "before"):
                 return g.error_envelope("invalid_argument", "page accepts only limit, after and before; nothing was requested.")
+    body = kw.get("body")
+    if op["cls"] in ("read", "restricted_read") and op["method"] != "GET" and isinstance(body, dict):
+        bad = [k for k in body if str(k).lower() in ("filter", "filters", "orderby", "sort", "sortby", "order_by")]
+        if bad:
+            return g.error_envelope("invalid_argument", f"{', '.join(bad)} is not available on this tool; nothing was requested.")
     off = kw.get("offset")
     if off is not None and any(p["py"] == "offset" and p.get("local") for p in op["params"]) and off < 0:
         return g.error_envelope("invalid_argument", "offset must be 0 or more; nothing was requested.")

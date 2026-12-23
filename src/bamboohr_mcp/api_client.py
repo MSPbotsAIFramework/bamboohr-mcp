@@ -148,10 +148,17 @@ class BambooHRClient:
             )
             self._raise_for_status(resp, method, path)
             if resp.status_code == 204 or not resp.content:
+                if method.upper() != "GET" and not _READ_POSTS.match(path) and resp.status_code in (201, 202, 204):
+                    out = {"ok": True, "http_status": resp.status_code}  # a real empty success, not a blank 200
+                    if resp.headers.get("Location"):
+                        out["location"] = resp.headers["Location"]
+                    return out
                 return None
             try:
                 return resp.json()
             except ValueError:
+                if method.upper() != "GET" and not _READ_POSTS.match(path):
+                    return {"raw_response": resp.text}  # a change answered with something that is not JSON confirms nothing
                 return resp.text
 
     def _raise_for_status(self, resp: httpx.Response, method: str = "GET", path: str = "", floor: int = 300) -> None:
@@ -165,4 +172,6 @@ class BambooHRClient:
             reason = resp.headers.get("X-BambooHR-Error-Message")
             if reason:
                 detail = f"{detail} ({reason})" if detail else reason
-            raise BambooHRError(resp.status_code, str(detail), method, path)
+            text = re.sub(r"""(?i)(['"]?[\w-]*(?:private_?key|secret|token|password|api_?key)[\w-]*['"]?\s*[:=]\s*)(['"]?)[^'",}\s]+""",
+                          r"\1\2[hidden]", str(detail))
+            raise BambooHRError(resp.status_code, text, method, path)

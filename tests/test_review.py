@@ -9,7 +9,7 @@ import pytest
 from bamboohr_mcp.api_client import BambooHRClient, BambooHRError
 from bamboohr_mcp.config import Settings
 from bamboohr_mcp.server import create_mcp_server
-from bamboohr_mcp.tools import employees, explicit, generated as G
+from bamboohr_mcp.tools import employees, explicit, generated as G, generated_review
 from bamboohr_mcp.tools.generated_ops import OPS
 
 READS = [o for o in OPS if o["cls"] == "read"]
@@ -20,11 +20,11 @@ def _server():
     return create_mcp_server(s, check_grant=lambda n=None: True)
 
 
-def test_only_plain_reads_are_registered():
+def test_all_classes_are_registered_and_nothing_is_never_served():
     names = {t.name for t in asyncio.run(_server().list_tools())}
-    assert {o["name"] for o in READS} <= names
-    assert not {o["name"] for o in OPS if o["cls"] != "read"} & names
-    assert G.SERVED == ("read",)
+    assert {o["name"] for o in OPS} <= names
+    assert G.SERVED == ("read", "restricted_read", "write", "high_risk")
+    assert not G.NEVER_SERVED
 
 
 def test_audited_counts_and_risky_reads_demoted():
@@ -193,7 +193,7 @@ def test_params_not_in_listing():
               "bamboohr_get_locations", "bamboohr_list_projects"):
         props = tools[n].inputSchema["properties"]
         assert not {"include_counts", "type", "filter", "sort", "select", "expand"} & set(props), n
-    assert "bamboohr_list_company_files" not in tools and "bamboohr_get_time_off_balance" not in tools
+    assert "bamboohr_list_company_files" in tools and "bamboohr_get_time_off_balance" in tools  # served as restricted reads
 
 
 @pytest.mark.parametrize("name,arg", [("bamboohr_list_break_policies", "limit"), ("bamboohr_list_reports", "page_size"),
@@ -388,3 +388,97 @@ def test_summaries_not_stale():
         assert "at most 50 items" in by["bamboohr_" + n]["summary"]
     tools = {t.name: t for t in asyncio.run(_server().list_tools())}
     assert "500 records" not in tools["bamboohr_list_reports"].description
+
+
+# ---- writes, secrets, blank answers ----
+
+def _one(monkeypatch, name, args, response):
+    from mcp.server.fastmcp import FastMCP
+
+    async def send(client, request, **kw):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    mcp = FastMCP("t")
+    G.register(mcp, lambda: BambooHRClient("k", "acme"), check_grant=lambda n: True, guard=generated_review.guard, shape=generated_review.shape)
+    out = asyncio.run(mcp.call_tool(name, args))
+    return out[0][0].text if isinstance(out, tuple) else out[0].text
+
+
+def test_blank_200_write_is_unknown_not_ok(monkeypatch):
+    t = _one(monkeypatch, "bamboohr_delete_location", {"id": "3"}, httpx.Response(200, content=b""))
+    err = json.loads(t)["error"]
+    assert err["retryable"] is False and "may already have been carried out" in err["message"]
+
+
+@pytest.mark.parametrize("status", [201, 204])
+def test_real_empty_success_is_ok(monkeypatch, status):
+    t = _one(monkeypatch, "bamboohr_delete_location", {"id": "3"}, httpx.Response(status))
+    assert json.loads(t)["ok"] is True
+
+
+def test_webhook_private_key_only_in_create_webhook(monkeypatch):
+    body = {"id": "7", "privateKey": "PK-SECRET-123"}
+    t = _one(monkeypatch, "bamboohr_create_webhook", {"body": {"name": "n", "url": "https://x.example", "format": "json"}},
+              httpx.Response(201, json=body))
+    assert "PK-SECRET-123" in t
+    for name in ("bamboohr_get_webhook", "bamboohr_update_webhook"):
+        args = {"id": "7"} if name.endswith("get_webhook") else {"id": "7", "body": {"name": "n"}}
+        assert "PK-SECRET-123" not in _one(monkeypatch, name, args, httpx.Response(200, json=body))
+
+
+def test_create_webhook_registered_with_secret_wording():
+    tool = next(t for t in asyncio.run(_server().list_tools()) if t.name == "bamboohr_create_webhook")
+    assert tool.description.startswith("Returns a secret (the webhook private key) in plain text")
+    assert tool.meta["requiresExplicitGrant"] is True
+    op = next(o for o in OPS if o["name"] == "bamboohr_create_webhook")
+    assert op["cls"] == "high_risk"
+
+
+def test_secret_not_in_error_or_log(monkeypatch, caplog):
+    t = _one(monkeypatch, "bamboohr_create_webhook", {"body": {"name": "n"}}, httpx.Response(500, json={"privateKey": "PK-SECRET-123"}))
+    assert "PK-SECRET-123" not in t and "PK-SECRET-123" not in caplog.text
+
+
+def test_webhook_error_is_once_and_unretryable(monkeypatch):
+    t = _one(monkeypatch, "bamboohr_create_webhook", {"body": {"name": "n"}}, httpx.ReadTimeout("slow"))
+    assert json.loads(t)["error"]["retryable"] is False
+
+
+def test_non_json_200_to_a_change_is_unknown(monkeypatch):
+    t = _one(monkeypatch, "bamboohr_delete_location", {"id": "3"}, httpx.Response(200, text="<html>ok</html>"))
+    err = json.loads(t)["error"]
+    assert err["retryable"] is False and "not JSON" in err["message"]
+
+
+def test_change_tools_say_what_they_do():
+    tools = {t.name: t for t in asyncio.run(_server().list_tools())}
+    for o in OPS:
+        if o["cls"] in ("write", "high_risk"):
+            t = tools[o["name"]]
+            assert t.annotations.readOnlyHint is False
+            assert ("cannot be restored" in t.description) == (o["method"] == "DELETE" or o["cls"] == "high_risk") or o["name"] == "bamboohr_create_webhook"
+            if o["method"] == "DELETE":
+                assert t.annotations.destructiveHint is True
+
+
+def test_dataset_body_filter_and_sort_refused(monkeypatch):
+    t = _one(monkeypatch, "bamboohr_get_data_from_dataset_v2",
+             {"dataset_name": "employee", "body": {"fields": ["id"], "filter": {"x": 1}}}, httpx.Response(200, json={}))
+    assert "invalid_argument" in t
+
+
+def test_restricted_reads_lose_filter_and_sort_params():
+    tools = {t.name: t for t in asyncio.run(_server().list_tools())}
+    for o in OPS:
+        if o["cls"] == "restricted_read":
+            props = set(tools[o["name"]].inputSchema.get("properties", {}))
+            assert not props & {"filter", "sort", "order_by", "select", "fields", "include", "query"}, o["name"]
+
+
+def test_vendor_error_does_not_echo_secret(monkeypatch):
+    t = _one(monkeypatch, "bamboohr_create_webhook", {"body": {"name": "n"}},
+             httpx.Response(400, json={"error": "bad", "privateKey": "PLAINSECRET"}))
+    assert "PLAINSECRET" not in t and "bad" in t

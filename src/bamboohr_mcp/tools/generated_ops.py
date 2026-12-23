@@ -8129,3 +8129,9 @@ for _op in OPS:
 from . import generated_review as _review  # noqa: E402
 
 _review.apply(OPS)
+
+# Create Webhook returns the webhook private key in plain text (only this tool does).
+for _op in OPS:
+    if _op["name"] == "bamboohr_create_webhook":
+        _op["cls"] = "high_risk"
+        _op["summary"] = "Returns a secret (the webhook private key) in plain text. " + _op["summary"]

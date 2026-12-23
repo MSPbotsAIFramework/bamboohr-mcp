@@ -66,8 +66,9 @@ def test_new_tools_are_listed_only_with_the_header_and_all_marked(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    reads = {op["name"] for op in OPS if op["cls"] == "read" and op["name"] not in HAND_WRITTEN}
-    assert new == reads and new
+    everything = {op["name"] for op in OPS if op["name"] not in HAND_WRITTEN}
+    assert new == everything and new
+    assert {op["cls"] for op in OPS if op["name"] in new} == {"read", "restricted_read", "write", "high_risk"}
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before
     assert set(tools(rpc("tools/list"))) == set(before)
@@ -84,11 +85,14 @@ def test_a_new_tool_is_refused_without_the_header(rpc):
 
 
 @pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_secrets(rpc, cls):
+def test_the_header_opens_every_class_and_nothing_else_is_needed(rpc, cls):
     names = [op["name"] for op in OPS if op["cls"] == cls and op["name"] not in HAND_WRITTEN]
     assert names
+    assert not set(names) & set(tools(rpc("tools/list")))
     listed = tools(rpc("tools/list", headers=OPEN))
-    assert not set(names) & set(listed)
-    for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+    assert set(names) <= set(listed)
+    for n in names[:3]:
+        assert "confirm" not in listed[n]["inputSchema"].get("properties", {})
+    refused = rpc("tools/call", {"name": names[0], "arguments": {}})
+    assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
     assert not rpc.sent
