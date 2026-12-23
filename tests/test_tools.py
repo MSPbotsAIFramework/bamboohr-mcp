@@ -101,3 +101,16 @@ async def test_create_employee_tool_parses_new_id():
     text = _text(result)
     assert '"employee_id": "42"' in text
     assert '"status": "created"' in text
+
+
+@pytest.mark.asyncio
+async def test_generated_tools_default_off_and_appear_with_grant():
+    from bamboohr_mcp.tools.generated_ops import OPS
+
+    gen = {o["name"] for o in OPS}
+    served = gen  # every class is registered, behind the grant
+    default = {t.name for t in await create_mcp_server(Settings()).list_tools()}
+    assert not (default & gen)
+    granted = {t.name for t in await create_mcp_server(Settings(), check_grant=lambda n: True).list_tools()}
+    assert served <= granted
+    assert not ((gen - served) & granted)

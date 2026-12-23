@@ -9,6 +9,8 @@ Endpoints (BambooHR gateway.php v1):
 """
 
 import json
+
+import httpx
 from collections.abc import Callable
 
 from mcp.server.fastmcp import FastMCP
@@ -89,11 +91,20 @@ def register(mcp: FastMCP, client_factory: Callable[[], BambooHRClient | None]) 
         try:
             resp = await client.post("/employees/", body)
         except BambooHRError as e:
+            if e.ambiguous:
+                return (f"Error: {e} RESULT UNKNOWN: the employee MAY HAVE BEEN CREATED. "
+                        "Do NOT resend; check bamboohr_list_employees first.")
             return f"Error: {e}"
+        except httpx.HTTPError:
+            return ("Error: No answer from BambooHR. RESULT UNKNOWN: the employee MAY HAVE BEEN CREATED. "
+                    "Do NOT resend; check bamboohr_list_employees first.")
 
         # BambooHR returns 201 with an empty body; the new record's URL is in the
         # Location header (…/employees/{id}). Parse the trailing id when present.
         location = resp.headers.get("Location", "")
+        if not location:
+            return (f"Error: BambooHR answered {resp.status_code} without a Location header, so the result is unknown. "
+                    "RESULT UNKNOWN: the employee MAY HAVE BEEN CREATED. Do NOT resend; check bamboohr_list_employees first.")
         new_id = location.rstrip("/").rsplit("/", 1)[-1] if location else None
         return _dump(
             {
