@@ -74,7 +74,7 @@ def test_new_tools_are_listed_only_with_the_header_and_all_marked(rpc):
 
 
 def test_a_new_tool_is_refused_without_the_header(rpc):
-    name = next(op["name"] for op in OPS if op["cls"] == "read" and op["method"] == "GET" and not op["params"] and op["name"] not in HAND_WRITTEN)
+    name = next(op["name"] for op in OPS if op["cls"] == "read" and op["method"] == "GET" and not [p for p in op["params"] if not p.get("local")] and op["name"] not in HAND_WRITTEN)
     refused = rpc("tools/call", {"name": name, "arguments": {}})
     assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
     assert not rpc.sent

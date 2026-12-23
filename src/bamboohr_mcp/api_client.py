@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any
 
 import httpx
@@ -7,10 +8,40 @@ DEFAULT_API_ROOT = "https://api.bamboohr.com/api/gateway.php"
 DEFAULT_BASIC_PASSWORD = "mspbots"
 
 
+# POST endpoints that only query data; their failures are plain read errors.
+_READ_POSTS = re.compile(r"^/api/v[0-9_]+/(datasets/[^/]+/(data|field-options)|time-tracking/break-policies/suggestions)$")
+
+
 class BambooHRError(Exception):
-    def __init__(self, status_code: int, message: str):
+    """A BambooHR answer that is not a success.
+
+    For a change (any method but GET) a 3xx or 5xx leaves it unknown whether the change was made: `ambiguous`
+    is true then and the generated tools report it through `to_envelope`. 429 means nothing was done.
+    """
+
+    def __init__(self, status_code: int, message: str, method: str = "GET", path: str = ""):
+        self.read_only = method.upper() == "GET" or bool(_READ_POSTS.match(path))
         self.status_code = status_code
-        super().__init__(f"BambooHR API error {status_code}: {message}")
+        self.method = method.upper()
+        self.reason = message
+        if status_code == 429 and not self.read_only:
+            super().__init__(f"Not executed: BambooHR rate limit reached (HTTP 429). Retry later. {message}".strip())
+        else:
+            super().__init__(f"BambooHR API error {status_code}: {message}")
+
+    @property
+    def ambiguous(self) -> bool:
+        return not self.read_only and (self.status_code >= 500 or 300 <= self.status_code < 400)
+
+    @property
+    def _code(self) -> str | None:
+        return "upstream_error" if self.ambiguous else None
+
+    def to_envelope(self) -> str:
+        msg = (f"The change may have been made (BambooHR answered {self.status_code}). "
+               "Check the current state before sending it again.")
+        err = {"code": "upstream_error", "message": msg, "retryable": False, "http_status": self.status_code}
+        return json.dumps({"error": err}, ensure_ascii=False)
 
 
 class BambooHRClient:
@@ -45,14 +76,14 @@ class BambooHRClient:
         return {k: v for k, v in params.items() if v is not None}
 
     async def get(self, path: str, params: dict | None = None) -> Any:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             resp = await client.get(
                 f"{self._base_url}{path}",
                 auth=self._auth,
                 headers=self._headers(),
                 params=self._clean_params(params),
             )
-            self._raise_for_status(resp)
+            self._raise_for_status(resp, floor=400)  # old reads: only >= 400 is an error, as before
             return resp.json() if resp.status_code != 204 else None
 
     async def post(self, path: str, body: Any = None) -> httpx.Response:
@@ -62,14 +93,14 @@ class BambooHRClient:
         `Location` header pointing at the new record, so callers need the
         response object rather than a parsed body.
         """
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             resp = await client.post(
                 f"{self._base_url}{path}",
                 auth=self._auth,
                 headers=self._headers(json_body=True),
                 json=body,
             )
-            self._raise_for_status(resp)
+            self._raise_for_status(resp, "POST")
             return resp
 
     async def request(
@@ -89,6 +120,10 @@ class BambooHRClient:
         /api/v2/...); it maps to {api_root}/{domain}/<version>/... on the gateway."""
         if not path.startswith("/api/"):
             raise ValueError("path must start with /api/")
+        if method.upper() == "GET":  # the page size a read tool advertises is sent when the caller gives none
+            from .tools import generated_review
+
+            params = {**generated_review.default_params("GET", path), **(params or {})}
         extra_headers = headers or {}
         headers = {**extra_headers, **self._headers()}
         kwargs: dict[str, Any] = {}
@@ -102,7 +137,7 @@ class BambooHRClient:
         elif content is not None:
             headers["Content-Type"] = content_type or "text/plain"
             kwargs["content"] = content.encode()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             resp = await client.request(
                 method,
                 f"{self._root}{path[4:]}",
@@ -111,7 +146,7 @@ class BambooHRClient:
                 params=self._clean_params(params),
                 **kwargs,
             )
-            self._raise_for_status(resp)
+            self._raise_for_status(resp, method, path)
             if resp.status_code == 204 or not resp.content:
                 return None
             try:
@@ -119,8 +154,9 @@ class BambooHRClient:
             except ValueError:
                 return resp.text
 
-    def _raise_for_status(self, resp: httpx.Response) -> None:
-        if resp.status_code >= 400:
+    def _raise_for_status(self, resp: httpx.Response, method: str = "GET", path: str = "", floor: int = 300) -> None:
+        # Redirects are never followed; for changes and generated tools a 3xx is not a success either.
+        if resp.status_code >= floor:
             try:
                 detail = resp.json()
             except Exception:
@@ -129,4 +165,4 @@ class BambooHRClient:
             reason = resp.headers.get("X-BambooHR-Error-Message")
             if reason:
                 detail = f"{detail} ({reason})" if detail else reason
-            raise BambooHRError(resp.status_code, str(detail))
+            raise BambooHRError(resp.status_code, str(detail), method, path)

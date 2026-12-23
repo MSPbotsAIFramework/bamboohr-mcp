@@ -8067,3 +8067,65 @@ OPS = [{'name': 'bamboohr_get_data_from_dataset_v2',
                       "defined by the authenticated user's saved Who's Out calendar filter (the same filte…"}],
   'body': None,
   'oid': 'list-whos-out'}]
+
+
+# --- T-725 audit overlay (applied on top of the generated table) -------------------------------------------------
+# Reads that return personal, pay, benefit, free-form or secret data, or that take arbitrary field/filter input over
+# such data, are restricted_read: never registered. Everything not listed here stays a plain read.
+_RESTRICTED = frozenset("""
+get_data_from_dataset_v2 get_field_options_v1_2 get_total_rewards_statement check_total_rewards_profile
+get_company_profile_integrations list_company_benefits list_employee_benefits list_member_benefit_events
+list_member_benefits list_benefit_deduction_types list_benefit_coverages get_equity_settings
+list_compensation_planning_cycles get_compensation_planning_cycle get_compensation_planning_cycle_summary
+list_compensation_planning_cycle_employees get_compensation_planning_cycle_budgets get_compensation_planning_cycle_approvals
+list_compensation_planning_cycle_admins get_compensation_planning_cycle_change_comm get_compensation_planning_cycle_worksheet
+export_compensation_planning_cycle_worksheet list_compensation_tools list_compensation_benchmarks
+export_compensation_benchmark_details get_compensation_benchmark_details list_compensation_benchmark_sources
+list_job_titles_with_employees get_compensation_level_group_status_counts get_levels_and_bands_status
+list_compensation_level_groups_and_levels get_pay_bands get_job_title_level_assignments get_levels_and_bands_review
+get_published_levels_and_bands get_celebration_template_image_download_url get_applications get_application_details
+get_hiring_leads list_employees_609948 list_new_hire_packets get_new_hire_packet get_welcome_new_hires_widget
+list_employee_onboarding_experiences get_employee_onboarding_experience list_custom_field_types list_custom_fields
+list_custom_tables get_custom_field get_custom_table list_archived_custom_fields list_custom_field_list_values
+list_alert_configurations get_alert_configuration list_employee_verifications_by_employee list_webhooks get_webhook
+list_webhook_logs list_goals list_goal_share_options list_goal_comments get_goal_aggregate get_alignable_goal_options
+get_goals_filters_v1_2 get_goals_aggregate_v1_2 get_report_by_id get_time_tracking_record list_calendar_events
+scheduling_list_open_shifts scheduling_get_shift scheduling_list_shifts scheduling_list_shift_assessments
+scheduling_list_shift_claims list_time_off_request_comments list_time_off_requests_v1 get_time_off_request
+get_break_policy_suggestions list_time_tracking_kiosks get_time_tracking_kiosk list_time_tracking_time_clocks
+get_time_tracking_time_clock list_time_tracking_import_rows get_time_tracking_import_row list_time_tracking_imports
+get_time_tracking_import list_shift_differentials get_shift_differential list_timesheet_entries list_clock_entries
+get_clock_entry list_hour_entries get_hour_entry list_timesheets get_timesheet get_timesheet_summary list_users
+get_changed_employee_table_data get_employee_table_data get_employee_dependent list_employee_dependents
+list_employee_files list_employee_trainings list_break_policy_employees list_employee_break_policies
+list_employee_break_availabilities
+""".split())
+for _op in OPS:
+    if _op["cls"] == "read" and _op["name"].removeprefix("bamboohr_") in _RESTRICTED:
+        _op["cls"] = "restricted_read"
+
+# Response keys never returned, at any depth (matched on the lower-cased key).
+DROP_PATTERN = (
+    r"cost(?!_?cent(er|re))|price|pricing|margin|profit|revenue|budget|salary|salaries|wage|compensation|bonus|commission"
+    r"|pay_?rate|default_?rate|overtime_?rate|^pay$|html_?content|pay_?frequency|pay_?(period|schedule|type|group)|hourly_?rate|bill\w*rate|rate_?of_?pay|^rate$|equity"
+    r"|custom(?!er)"
+    r"|url$|^links?$|link$|^link|href|uri$|external_?link|published_?id|report_?access"
+    r"|request_?body|automation_?params|uri_?params|command|^script|_script|connection_?string|trace|^logs?$|_logs?$"
+    r"|^body|body$|^text$|_text$|(rich|plain|html|long|full)_?text$|^html$|_html$|^output|output$|stdout|stderr"
+    r"|e_?mail|phone|mobile|username|login"
+    r"|password|passwd|secret|token|api_?key|private_?key|ssn|social_?security|tax_?id|^ein$|iban|routing_?number|account_?number"
+    r"|bank|credential|certificate|signature|^pin$|(^|_)otp($|_)|bearer|authorization"
+    r"|fax|^tel(ephone)?($|_)|telephone|^cell|home|street|^address|address_?[12]$|zip_?code|postal"
+    r"|birth|notes?$|comments?$|message$"
+)
+UNTESTED = True
+
+# Demoted after review: company files list file names and categories of HR documents; the balance calculator derives
+# accrued pay-relevant balances per employee.
+for _op in OPS:
+    if _op["cls"] == "read" and _op["name"] in ("bamboohr_list_company_files", "bamboohr_get_time_off_balance"):
+        _op["cls"] = "restricted_read"
+
+from . import generated_review as _review  # noqa: E402
+
+_review.apply(OPS)

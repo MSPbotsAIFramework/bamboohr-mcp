@@ -149,6 +149,8 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
 
     from .tools import generated
 
-    generated.register(mcp, client_factory, check_grant=check_grant)
+    from .tools import generated_review
+
+    generated.register(mcp, client_factory, check_grant=check_grant, guard=generated_review.guard, shape=generated_review.shape)
 
     return mcp
