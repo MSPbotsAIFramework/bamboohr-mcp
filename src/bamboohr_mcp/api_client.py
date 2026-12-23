@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import httpx
@@ -30,6 +31,7 @@ class BambooHRClient:
     ):
         self._auth = httpx.BasicAuth(api_key, basic_password)
         self._base_url = f"{api_root.rstrip('/')}/{domain.strip('/')}/v1"
+        self._root = f"{api_root.rstrip('/')}/{domain.strip('/')}"
 
     def _headers(self, *, json_body: bool = False) -> dict[str, str]:
         headers = {"Accept": "application/json"}
@@ -69,6 +71,53 @@ class BambooHRClient:
             )
             self._raise_for_status(resp)
             return resp
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None = None,
+        json_body: Any = None,
+        form_body: dict | None = None,
+        content: str | None = None,
+        content_type: str | None = None,
+        multipart_body: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        """Generic call for spec-generated tools. `path` is the OpenAPI path (/api/v1/..., /api/v1_1/...,
+        /api/v2/...); it maps to {api_root}/{domain}/<version>/... on the gateway."""
+        if not path.startswith("/api/"):
+            raise ValueError("path must start with /api/")
+        extra_headers = headers or {}
+        headers = {**extra_headers, **self._headers()}
+        kwargs: dict[str, Any] = {}
+        if json_body is not None:
+            headers["Content-Type"] = "application/json"
+            kwargs["json"] = json_body
+        elif form_body is not None:
+            kwargs["data"] = form_body
+        elif multipart_body is not None:
+            kwargs["files"] = {k: (None, json.dumps(v) if isinstance(v, (dict, list)) else str(v)) for k, v in multipart_body.items()}
+        elif content is not None:
+            headers["Content-Type"] = content_type or "text/plain"
+            kwargs["content"] = content.encode()
+        async with httpx.AsyncClient() as client:
+            resp = await client.request(
+                method,
+                f"{self._root}{path[4:]}",
+                auth=self._auth,
+                headers=headers,
+                params=self._clean_params(params),
+                **kwargs,
+            )
+            self._raise_for_status(resp)
+            if resp.status_code == 204 or not resp.content:
+                return None
+            try:
+                return resp.json()
+            except ValueError:
+                return resp.text
 
     def _raise_for_status(self, resp: httpx.Response) -> None:
         if resp.status_code >= 400:
